@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DNS Audit Report — {{ meta.target }}</title>
+<link rel="stylesheet" href="report.css" data-inline="true">
+</head>
+<body>
+<div class="container">
+
+  <div class="header">
+    <h1>DNS Audit Report</h1>
+    <div class="subtitle">Target: <strong>{{ meta.target }}</strong></div>
+    <div class="meta-grid">
+      <div class="meta-card"><div class="label">Scan ID</div><div class="value">{{ meta.scan_id[:8] }}</div></div>
+      <div class="meta-card"><div class="label">Started</div><div class="value">{{ meta.started_at }}</div></div>
+      <div class="meta-card"><div class="label">Finished</div><div class="value">{{ meta.finished_at }}</div></div>
+      <div class="meta-card"><div class="label">Elapsed</div><div class="value">{{ meta.elapsed_seconds }}s</div></div>
+      <div class="meta-card"><div class="label">Tool Version</div><div class="value">{{ meta.tool_version }}</div></div>
+    </div>
+  </div>
+
+  <h2>1. Executive Summary</h2>
+  <div class="score-wrap">
+    <div class="score-ring" data-score="{{ score.score }};">
+      <div class="score-text">{{ score.score }}<small>/100</small></div>
+    </div>
+    <div>
+      <h3 style="margin-top:0;">Grade: {{ score.grade }}</h3>
+      <p class="muted" style="margin-top:0;">{{ score.methodology }}</p>
+      <div class="badges">
+        {% for s in severity_order if score.counts.get(s) %}
+          <span class="badge {% if s=='Critical' %}crit{% elif s=='High' %}high{% elif s=='Medium' %}med{% elif s=='Low' %}low{% else %}info{% endif %}">{{ s }}: {{ score.counts[s] }}</span>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="notice">
+    <strong>Scope &amp; limitations:</strong> DNS-only assessment of <code>{{ meta.target }}</code>.
+    Indicators labeled “Informational” require manual investigation and are <em>not</em>
+    confirmed vulnerabilities. Full DNSSEC cryptographic validation requires a validating
+    resolver; this tool reports configuration presence and signature metadata only.
+  </div>
+
+  <h2>2. Risk Distribution</h2>
+  {% set total = score.counts.values()|sum %}
+  {% if total > 0 %}
+  <div class="chart">
+  {% for s in severity_order %}
+    {% if score.counts.get(s) %}
+      <div class="seg {% if s=='Critical' %}crit{% elif s=='High' %}high{% elif s=='Medium' %}med{% elif s=='Low' %}low{% else %}info{% endif %}"
+           data-count="{{ score.counts[s] }}"
+           title="{{ s }}: {{ score.counts[s] }}"></div>
+    {% endif %}
+  {% endfor %}
+</div>
+  {% endif %}
+  <table>
+    <tr><th>Severity</th><th>Count</th></tr>
+    {% for s in severity_order %}
+    <tr><td>{{ s }}</td><td>{{ score.counts.get(s, 0) }}</td></tr>
+    {% endfor %}
+  </table>
+
+  <h2>3. Findings ({{ results.findings|length }})</h2>
+  {% if not results.findings %}
+    <p class="muted">No findings were produced.</p>
+  {% else %}
+    {% for s in severity_order %}
+      {% if grouped.get(s) %}
+        <h3>
+          <span class="badge {% if s=='Critical' %}crit{% elif s=='High' %}high{% elif s=='Medium' %}med{% elif s=='Low' %}low{% else %}info{% endif %}">{{ s }}</span>
+          ({{ grouped[s]|length }})
+        </h3>
+        {% for f in grouped[s] %}
+        <details class="finding">
+          <summary>
+            <span class="badge {% if s=='Critical' %}crit{% elif s=='High' %}high{% elif s=='Medium' %}med{% elif s=='Low' %}low{% else %}info{% endif %}">{{ f.severity }}</span>
+            {{ f.title }}
+            <span class="muted" style="margin-left:auto;font-weight:400;font-size:12px;">confidence: {{ f.confidence }}</span>
+          </summary>
+          <div class="body">
+            <div class="field"><div class="k">Category</div><div class="v">{{ f.category }}</div></div>
+            <div class="field"><div class="k">Description</div><div class="v">{{ f.description }}</div></div>
+            <div class="field"><div class="k">Evidence</div><div class="v"><code>{{ f.evidence }}</code></div></div>
+            <div class="field"><div class="k">Risk</div><div class="v">{{ f.risk }}</div></div>
+            <div class="field"><div class="k">Remediation</div><div class="v">{{ f.remediation }}</div></div>
+          </div>
+        </details>
+        {% endfor %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+
+  <h2>4. DNS Records Assessment</h2>
+  {% if results.dns_core.get('error') %}
+    <p class="muted">Error: {{ results.dns_core.error }}</p>
+  {% else %}
+    <table>
+      <tr><th>Type</th><th>Records</th></tr>
+      {% for rtype, records in results.dns_core.records.items() %}
+      <tr>
+        <td><code>{{ rtype }}</code></td>
+        <td>{% if records %}{% for r in records %}<code>{{ r }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% if results.dns_core.soa_summary %}
+    <h3>SOA Summary</h3>
+    <table>
+      {% for k, v in results.dns_core.soa_summary.items() %}
+      <tr><td>{{ k }}</td><td><code>{{ v }}</code></td></tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+  {% endif %}
+
+  <h2>5. Email Security Assessment</h2>
+  {% if results.email.get('error') %}
+    <p class="muted">Error: {{ results.email.error }}</p>
+  {% else %}
+    {% set em = results.email %}
+    <table>
+      <tr><th>Control</th><th>Status</th><th>Detail</th></tr>
+      <tr>
+        <td>SPF</td>
+        <td>{% if em.spf.present %}<span class="badge ok">present</span>{% else %}<span class="badge high">missing</span>{% endif %}</td>
+        <td>{% if em.spf.present %}<code>{{ em.spf.raw }}</code><br><span class="muted">{{ em.spf.strength }}</span>{% else %}<span class="muted">no SPF record</span>{% endif %}</td>
+      </tr>
+      <tr>
+        <td>DMARC</td>
+        <td>{% if em.dmarc.present %}<span class="badge ok">present</span>{% else %}<span class="badge high">missing</span>{% endif %}</td>
+        <td>{% if em.dmarc.present %}<code>{{ em.dmarc.raw }}</code><br><span class="muted">{{ em.dmarc.strength }}</span>{% else %}<span class="muted">no DMARC record</span>{% endif %}</td>
+      </tr>
+      <tr>
+        <td>DKIM</td>
+        <td>{% if em.dkim.conclusive %}<span class="badge ok">{{ em.dkim.found|length }} selector(s)</span>{% else %}<span class="badge info">inconclusive</span>{% endif %}</td>
+        <td>{% if em.dkim.found %}{% for d in em.dkim.found %}<code>{{ d.selector }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<span class="muted">{{ em.dkim.note }}</span>{% endif %}</td>
+      </tr>
+      <tr>
+        <td>BIMI</td>
+        <td>{% if em.bimi.present %}<span class="badge ok">present</span>{% else %}<span class="badge info">absent</span>{% endif %}</td>
+        <td><span class="muted">{{ em.bimi.raw or 'no BIMI record' }}</span></td>
+      </tr>
+      <tr>
+        <td>MTA-STS</td>
+        <td>{% if em.mta_sts.txt_present %}<span class="badge ok">declared</span>{% else %}<span class="badge info">absent</span>{% endif %}</td>
+        <td><span class="muted">{{ em.mta_sts.txt_raw or 'no TXT record' }}</span></td>
+      </tr>
+      <tr>
+        <td>TLS-RPT</td>
+        <td>{% if em.tls_rpt.present %}<span class="badge ok">present</span>{% else %}<span class="badge info">absent</span>{% endif %}</td>
+        <td><span class="muted">{{ em.tls_rpt.raw or 'no TLS-RPT record' }}</span></td>
+      </tr>
+    </table>
+  {% endif %}
+
+  <h2>6. DNSSEC Assessment</h2>
+  {% set dn = results.dnssec %}
+  <table>
+    <tr><th>Property</th><th>Value</th></tr>
+    <tr><td>Validation status</td><td><code>{{ dn.validated }}</code></td></tr>
+    <tr><td>DNSKEY</td><td>{{ dn.dnskey|length }} record(s)</td></tr>
+    <tr><td>DS (at parent)</td><td>{{ dn.ds|length }} record(s)</td></tr>
+    <tr><td>RRSIG on A</td><td>{{ 'yes' if dn.rrsig_present else 'no' }}</td></tr>
+    <tr><td>NSEC / NSEC3</td><td>{{ 'NSEC' if dn.nsec else '' }}{{ 'NSEC3' if dn.nsec3 else '' }}{{ '—' if not (dn.nsec or dn.nsec3) else '' }}</td></tr>
+  </table>
+  {% if dn.dnskey %}
+  <h3>DNSKEY records</h3>
+  <table>
+    <tr><th>Flags</th><th>Algorithm</th><th>Key Tag</th><th>Role</th></tr>
+    {% for k in dn.dnskey %}
+    <tr><td>{{ k.flags }}</td><td>{{ k.algorithm }}</td><td>{{ k.key_tag }}</td><td>{{ 'KSK' if k.is_ksk else ('ZSK' if k.is_zsk else '—') }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if dn.notes %}<p class="muted">{% for n in dn.notes %}{{ n }}<br>{% endfor %}</p>{% endif %}
+
+  <h2>7. Specialized DNS Records</h2>
+  {% set sp = results.specialized %}
+  <table>
+    <tr><th>Type</th><th>Result</th></tr>
+    {% for rtype, recs in sp.records.items() %}
+    <tr>
+      <td><code>{{ rtype }}</code></td>
+      <td>{% if recs %}{% for r in recs %}<code>{{ r }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="muted">not present / unsupported</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% if sp.srv_services %}
+  <h3>SRV Services Found</h3>
+  <table>
+    <tr><th>Service</th><th>Records</th></tr>
+    {% for svc, recs in sp.srv_services.items() %}
+    <tr><td><code>{{ svc }}</code></td><td>{% for r in recs %}<code>{{ r }}</code><br>{% endfor %}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  <h2>8. Covert Channel Indicators</h2>
+  {% if results.covert.indicators %}
+    <ul>{% for i in results.covert.indicators %}<li>{{ i }}</li>{% endfor %}</ul>
+  {% else %}
+    <p class="muted">No indicators observed from passive analysis.</p>
+  {% endif %}
+  <p class="muted">{{ results.covert.note }}</p>
+
+  <h2>9. Deceptive Domain Assessment</h2>
+  {% if results.deceptive.indicators %}
+    <ul>{% for i in results.deceptive.indicators %}<li>{{ i }}</li>{% endfor %}</ul>
+  {% else %}
+    <p class="muted">No deceptive-domain indicators detected.</p>
+  {% endif %}
+  <p class="muted">{{ results.deceptive.note }}</p>
+
+  <h2>10. Recommended Remediation</h2>
+  {% if results.remediation %}
+  <table>
+    <tr><th>Priority</th><th>Action</th></tr>
+    {% for r in results.remediation %}
+    <tr>
+      <td><span class="badge {% if r.severity=='Critical' %}crit{% elif r.severity=='High' %}high{% elif r.severity=='Medium' %}med{% elif r.severity=='Low' %}low{% else %}info{% endif %}">{{ r.severity }}</span></td>
+      <td>{{ r.action }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+    <p class="muted">No remediation actions were generated.</p>
+  {% endif %}
+
+  <h2>11. Technical Appendix</h2>
+  <details>
+    <summary class="muted" style="cursor:pointer;">Raw module output (JSON)</summary>
+    <pre>{{ results|tojson(indent=2) }}</pre>
+  </details>
+
+  <footer>
+    Generated by DNS Audit Toolkit v{{ meta.tool_version }} — {{ scan_time }}<br>
+    For authorized security assessments only.
+  </footer>
+</div>
+</body>
+</html>
