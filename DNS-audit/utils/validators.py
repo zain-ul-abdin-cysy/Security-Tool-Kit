@@ -1,4 +1,4 @@
-"""Domain input validation (no HTTP/SSRF concerns — DNS only)."""
+"""Domain input validation (DNS-only — no HTTP/SSRF concerns)."""
 
 import ipaddress
 import re
@@ -14,13 +14,22 @@ _DOMAIN_RE = re.compile(
     r"(\.[A-Za-z0-9\u00a1-\uffff-]{1,63})*$"
 )
 
+# Optional allowlist (None means "no restriction, but caller takes responsibility").
+_ALLOWLIST: set[str] | None = None
+
+
+def set_allowlist(domains: list[str] | None) -> None:
+    """Configure optional authorized-domain allowlist (suffix match)."""
+    global _ALLOWLIST
+    _ALLOWLIST = {d.lower().strip().rstrip(".") for d in domains} if domains else None
+
 
 class ValidationError(ValueError):
     pass
 
 
 def normalize_target(raw: str) -> str:
-    """Return a clean hostname from a URL or domain string."""
+    """Return a clean FQDN from a URL or domain string."""
     if not raw or not raw.strip():
         raise ValidationError("Target is empty.")
 
@@ -47,5 +56,12 @@ def normalize_target(raw: str) -> str:
 
     if not _DOMAIN_RE.match(host):
         raise ValidationError(f"Invalid domain syntax: {host!r}")
+
+    if _ALLOWLIST is not None and not any(
+        host == a or host.endswith("." + a) for a in _ALLOWLIST
+    ):
+        raise ValidationError(
+            f"Target {host!r} is not in the configured allowlist."
+        )
 
     return host

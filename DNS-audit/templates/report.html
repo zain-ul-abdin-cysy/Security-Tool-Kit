@@ -4,7 +4,120 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>DNS Audit Report — {{ meta.target }}</title>
-<link rel="stylesheet" href="report.css" data-inline="true">
+<style>
+:root{
+  --bg:#0d1117; --bg2:#161b22; --bg3:#21262d; --border:#30363d;
+  --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff;
+  --critical:#f85149; --high:#ff7b72; --medium:#d29922;
+  --low:#58a6ff; --info:#8b949e; --ok:#3fb950;
+}
+*{box-sizing:border-box;}
+body{
+  margin:0; padding:0; background:var(--bg); color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Roboto","Helvetica Neue",Arial,sans-serif;
+  line-height:1.55; font-size:15px;
+}
+.container{max-width:1100px;margin:0 auto;padding:32px 24px;}
+h1,h2,h3{font-weight:600;line-height:1.25;}
+h1{font-size:28px;margin:0 0 4px;}
+h2{font-size:20px;margin:40px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--border);}
+h3{font-size:16px;margin:20px 0 8px;}
+p{margin:8px 0;}
+.muted{color:var(--muted);}
+code,pre{
+  font-family:"SF Mono","Menlo","Consolas",monospace;font-size:13px;
+  background:var(--bg3);border-radius:6px;padding:2px 6px;color:#79c0ff;
+}
+code.wrap{white-space:pre-wrap;word-break:break-all;display:inline-block;max-width:100%;}
+pre{padding:12px;overflow:auto;color:var(--text);}
+.header{
+  background:linear-gradient(135deg,#161b22 0%,#1f2937 100%);
+  border:1px solid var(--border);border-radius:10px;padding:28px;margin-bottom:20px;
+}
+.header .subtitle{color:var(--muted);font-size:14px;}
+.meta-grid{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+  gap:12px;margin-top:18px;
+}
+.meta-card{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px 14px;}
+.meta-card .label{font-size:11px;text-transform:uppercase;color:var(--muted);letter-spacing:.5px;}
+.meta-card .value{font-size:14px;margin-top:4px;word-break:break-all;}
+
+.score-wrap{display:flex;align-items:center;gap:28px;flex-wrap:wrap;}
+.score-ring{
+  width:150px;height:150px;border-radius:50%;
+  background:conic-gradient(var(--accent) calc(var(--score) * 1%), var(--bg3) 0);
+  display:flex;align-items:center;justify-content:center;
+  position:relative;flex-shrink:0;
+}
+.score-ring::after{content:"";position:absolute;inset:12px;border-radius:50%;background:var(--bg2);}
+.score-ring .score-text{position:relative;z-index:1;font-size:32px;font-weight:700;}
+.score-ring .score-text small{font-size:14px;color:var(--muted);font-weight:400;}
+
+.badges{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;}
+.badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid;}
+.badge.crit{background:rgba(248,81,73,.12);color:var(--critical);border-color:rgba(248,81,73,.4);}
+.badge.high{background:rgba(255,123,114,.12);color:var(--high);border-color:rgba(255,123,114,.4);}
+.badge.med{background:rgba(210,153,34,.12);color:var(--medium);border-color:rgba(210,153,34,.4);}
+.badge.low{background:rgba(88,166,255,.12);color:var(--low);border-color:rgba(88,166,255,.4);}
+.badge.info{background:rgba(139,148,158,.12);color:var(--info);border-color:rgba(139,148,158,.4);}
+.badge.ok{background:rgba(63,185,80,.12);color:var(--ok);border-color:rgba(63,185,80,.4);}
+
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px;}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--border);vertical-align:top;}
+th{background:var(--bg3);font-weight:600;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5px;}
+tr:hover td{background:rgba(88,166,255,.04);}
+td code{background:transparent;color:#79c0ff;padding:0;}
+
+.finding{background:var(--bg2);border:1px solid var(--border);border-radius:8px;margin:12px 0;overflow:hidden;}
+.finding summary{padding:14px 16px;cursor:pointer;list-style:none;display:flex;align-items:center;gap:12px;font-weight:600;}
+.finding summary::-webkit-details-marker{display:none;}
+.finding[open] summary{border-bottom:1px solid var(--border);}
+.finding .body{padding:16px;}
+.finding .field{margin-bottom:10px;}
+.finding .field .k{font-size:11px;text-transform:uppercase;color:var(--muted);letter-spacing:.5px;margin-bottom:2px;}
+.finding .field .v{font-size:14px;}
+
+.chart{display:flex;gap:4px;height:24px;border-radius:6px;overflow:hidden;margin:12px 0;}
+.chart .seg{height:100%;}
+.chart .seg.crit{background:var(--critical);}
+.chart .seg.high{background:var(--high);}
+.chart .seg.med{background:var(--medium);}
+.chart .seg.low{background:var(--low);}
+.chart .seg.info{background:var(--info);}
+
+.notice{background:rgba(210,153,34,.08);border:1px solid rgba(210,153,34,.4);border-radius:8px;padding:14px 16px;margin:16px 0;font-size:13px;}
+.notice strong{color:var(--medium);}
+
+.search{
+  width:100%;padding:10px 14px;margin:8px 0;
+  background:var(--bg2);color:var(--text);
+  border:1px solid var(--border);border-radius:6px;font-size:14px;
+}
+.search:focus{outline:none;border-color:var(--accent);}
+
+.filter-row{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 16px;}
+.filter-btn{
+  padding:4px 10px;background:var(--bg2);color:var(--muted);
+  border:1px solid var(--border);border-radius:999px;
+  cursor:pointer;font-size:12px;font-weight:600;
+}
+.filter-btn:hover{color:var(--text);}
+.filter-btn.active{background:var(--accent);color:#000;border-color:var(--accent);}
+
+footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;text-align:center;}
+
+@media print{
+  body{background:#fff;color:#000;}
+  .container{max-width:none;}
+  .finding,.header,.meta-card,table,.notice{border:1px solid #ccc;}
+  th{background:#eee;}
+  .finding[open] summary{border-bottom:1px solid #ccc;}
+  .chart{display:none;}
+  .filter-row,.search{display:none;}
+  .finding[data-severity]{display:block !important;}
+}
+</style>
 </head>
 <body>
 <div class="container">
@@ -17,13 +130,14 @@
       <div class="meta-card"><div class="label">Started</div><div class="value">{{ meta.started_at }}</div></div>
       <div class="meta-card"><div class="label">Finished</div><div class="value">{{ meta.finished_at }}</div></div>
       <div class="meta-card"><div class="label">Elapsed</div><div class="value">{{ meta.elapsed_seconds }}s</div></div>
+      <div class="meta-card"><div class="label">Resolvers</div><div class="value">{{ meta.resolvers|join(', ') }}</div></div>
       <div class="meta-card"><div class="label">Tool Version</div><div class="value">{{ meta.tool_version }}</div></div>
     </div>
   </div>
 
   <h2>1. Executive Summary</h2>
   <div class="score-wrap">
-    <div class="score-ring" data-score="{{ score.score }};">
+    <div class="score-ring" style="--score: {{ score.score }}">
       <div class="score-text">{{ score.score }}<small>/100</small></div>
     </div>
     <div>
@@ -39,23 +153,38 @@
 
   <div class="notice">
     <strong>Scope &amp; limitations:</strong> DNS-only assessment of <code>{{ meta.target }}</code>.
-    Indicators labeled “Informational” require manual investigation and are <em>not</em>
-    confirmed vulnerabilities. Full DNSSEC cryptographic validation requires a validating
-    resolver; this tool reports configuration presence and signature metadata only.
+    Indicators labeled "Informational" require manual investigation and are <em>not</em>
+    confirmed vulnerabilities. Confirmed DNS-tunneling detection requires DNS traffic logs;
+    a single suspicious record is not a confirmation. DNSSEC cryptographic validation
+    is attempted against the apex DNSKEY RRset only.
   </div>
 
-  <h2>2. Risk Distribution</h2>
+  <h2>2. Scan Coverage</h2>
+  <table>
+    <tr><th>Metric</th><th>Value</th></tr>
+    <tr><td>DNS queries used</td><td>{{ results.coverage.dns_queries_used }}</td></tr>
+    <tr><td>Modules completed</td><td>{% for m in results.coverage.modules_completed %}<code>{{ m }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+    <tr><td>Modules failed</td><td>{% if results.coverage.modules_failed %}{% for m in results.coverage.modules_failed %}<code>{{ m }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</td></tr>
+    <tr><td>Indeterminate / skipped</td><td>
+      {% if results.coverage.checks_skipped %}
+        <ul style="margin:0;padding-left:18px;">{% for c in results.coverage.checks_skipped %}<li>{{ c }}</li>{% endfor %}</ul>
+      {% else %}<span class="muted">none</span>{% endif %}
+    </td></tr>
+  </table>
+
+  <h2>3. Risk Distribution</h2>
   {% set total = score.counts.values()|sum %}
   {% if total > 0 %}
   <div class="chart">
-  {% for s in severity_order %}
-    {% if score.counts.get(s) %}
-      <div class="seg {% if s=='Critical' %}crit{% elif s=='High' %}high{% elif s=='Medium' %}med{% elif s=='Low' %}low{% else %}info{% endif %}"
-           data-count="{{ score.counts[s] }}"
-           title="{{ s }}: {{ score.counts[s] }}"></div>
-    {% endif %}
-  {% endfor %}
-</div>
+    {% for s in severity_order %}
+      {% if score.counts.get(s) %}
+        {% set seg_class = 'crit' if s == 'Critical' else 'high' if s == 'High' else 'med' if s == 'Medium' else 'low' if s == 'Low' else 'info' %}
+        <div class="seg {{ seg_class }}"
+            style="flex: 0 {{ score.counts[s] }};"
+            title="{{ s }}: {{ score.counts[s] }}"></div>
+      {% endif %}
+    {% endfor %}
+  </div>
   {% endif %}
   <table>
     <tr><th>Severity</th><th>Count</th></tr>
@@ -64,7 +193,15 @@
     {% endfor %}
   </table>
 
-  <h2>3. Findings ({{ results.findings|length }})</h2>
+  <h2>4. Findings ({{ results.findings|length }})</h2>
+  <input type="search" id="findingSearch" class="search"
+         placeholder="Search findings (title, description, evidence, remediation)…">
+  <div class="filter-row">
+    <button class="filter-btn active" data-sev="all">All</button>
+    {% for s in severity_order %}
+      <button class="filter-btn" data-sev="{{ s }}">{{ s }}</button>
+    {% endfor %}
+  </div>
   {% if not results.findings %}
     <p class="muted">No findings were produced.</p>
   {% else %}
@@ -75,7 +212,8 @@
           ({{ grouped[s]|length }})
         </h3>
         {% for f in grouped[s] %}
-        <details class="finding">
+        <details class="finding" data-severity="{{ f.severity }}"
+                 data-text="{{ (f.title ~ ' ' ~ f.description ~ ' ' ~ f.evidence ~ ' ' ~ f.remediation)|lower }}">
           <summary>
             <span class="badge {% if s=='Critical' %}crit{% elif s=='High' %}high{% elif s=='Medium' %}med{% elif s=='Low' %}low{% else %}info{% endif %}">{{ f.severity }}</span>
             {{ f.title }}
@@ -83,8 +221,9 @@
           </summary>
           <div class="body">
             <div class="field"><div class="k">Category</div><div class="v">{{ f.category }}</div></div>
+            <div class="field"><div class="k">Record</div><div class="v"><code>{{ f.record or '—' }}</code></div></div>
             <div class="field"><div class="k">Description</div><div class="v">{{ f.description }}</div></div>
-            <div class="field"><div class="k">Evidence</div><div class="v"><code>{{ f.evidence }}</code></div></div>
+            <div class="field"><div class="k">Evidence</div><div class="v"><code class="wrap">{{ f.evidence }}</code></div></div>
             <div class="field"><div class="k">Risk</div><div class="v">{{ f.risk }}</div></div>
             <div class="field"><div class="k">Remediation</div><div class="v">{{ f.remediation }}</div></div>
           </div>
@@ -94,16 +233,18 @@
     {% endfor %}
   {% endif %}
 
-  <h2>4. DNS Records Assessment</h2>
+  <h2>5. Core DNS Records</h2>
   {% if results.dns_core.get('error') %}
     <p class="muted">Error: {{ results.dns_core.error }}</p>
   {% else %}
     <table>
-      <tr><th>Type</th><th>Records</th></tr>
-      {% for rtype, records in results.dns_core.records.items() %}
+      <tr><th>Type</th><th>Status</th><th>TTL</th><th>Records</th></tr>
+      {% for rtype, st in results.dns_core.statuses.items() %}
       <tr>
         <td><code>{{ rtype }}</code></td>
-        <td>{% if records %}{% for r in records %}<code>{{ r }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</td>
+        <td>{% if st.status == 'ok' %}<span class="badge ok">ok</span>{% elif st.status == 'empty' %}<span class="badge info">empty</span>{% else %}<span class="badge high">{{ st.status }}</span>{% endif %}</td>
+        <td>{{ st.ttl if st.ttl is not none else '—' }}</td>
+        <td>{% if st['values'] %}{% for r in st['values'] %}<code>{{ r }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</td>
       </tr>
       {% endfor %}
     </table>
@@ -117,7 +258,7 @@
     {% endif %}
   {% endif %}
 
-  <h2>5. Email Security Assessment</h2>
+  <h2>6. Email Security Assessment</h2>
   {% if results.email.get('error') %}
     <p class="muted">Error: {{ results.email.error }}</p>
   {% else %}
@@ -127,16 +268,20 @@
       <tr>
         <td>SPF</td>
         <td>{% if em.spf.present %}<span class="badge ok">present</span>{% else %}<span class="badge high">missing</span>{% endif %}</td>
-        <td>{% if em.spf.present %}<code>{{ em.spf.raw }}</code><br><span class="muted">{{ em.spf.strength }}</span>{% else %}<span class="muted">no SPF record</span>{% endif %}</td>
+        <td>{% if em.spf.present %}<code class="wrap">{{ em.spf.raw }}</code><br>
+          <span class="muted">{{ em.spf.strength }} — lookups: {{ em.spf.lookup_count }}{% if em.spf.void_lookups %}, void: {{ em.spf.void_lookups }}{% endif %}</span>
+          {% else %}<span class="muted">no SPF record</span>{% endif %}</td>
       </tr>
       <tr>
         <td>DMARC</td>
         <td>{% if em.dmarc.present %}<span class="badge ok">present</span>{% else %}<span class="badge high">missing</span>{% endif %}</td>
-        <td>{% if em.dmarc.present %}<code>{{ em.dmarc.raw }}</code><br><span class="muted">{{ em.dmarc.strength }}</span>{% else %}<span class="muted">no DMARC record</span>{% endif %}</td>
+        <td>{% if em.dmarc.present %}<code class="wrap">{{ em.dmarc.raw }}</code><br>
+          <span class="muted">{{ em.dmarc.strength }}{% if em.dmarc.pct %} — pct={{ em.dmarc.pct }}{% endif %}{% if em.dmarc.has_rua %} — rua set{% endif %}</span>
+          {% else %}<span class="muted">no DMARC record</span>{% endif %}</td>
       </tr>
       <tr>
         <td>DKIM</td>
-        <td>{% if em.dkim.conclusive %}<span class="badge ok">{{ em.dkim.found|length }} selector(s)</span>{% else %}<span class="badge info">inconclusive</span>{% endif %}</td>
+        <td>{% if em.dkim.found %}<span class="badge ok">{{ em.dkim.found|length }} selector(s)</span>{% else %}<span class="badge info">inconclusive</span>{% endif %}</td>
         <td>{% if em.dkim.found %}{% for d in em.dkim.found %}<code>{{ d.selector }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<span class="muted">{{ em.dkim.note }}</span>{% endif %}</td>
       </tr>
       <tr>
@@ -157,13 +302,19 @@
     </table>
   {% endif %}
 
-  <h2>6. DNSSEC Assessment</h2>
+  <h2>7. DNSSEC Assessment</h2>
   {% set dn = results.dnssec %}
   <table>
     <tr><th>Property</th><th>Value</th></tr>
-    <tr><td>Validation status</td><td><code>{{ dn.validated }}</code></td></tr>
+    <tr><td>Verdict</td><td><code>{{ dn.validated }}</code></td></tr>
+    <tr><td>Cryptographic validation</td><td>
+      {% if dn.crypto_valid is sameas true %}<span class="badge ok">valid</span>
+      {% elif dn.crypto_valid is sameas false %}<span class="badge high">invalid</span>
+      {% else %}<span class="badge info">indeterminate</span>{% endif %}
+    </td></tr>
     <tr><td>DNSKEY</td><td>{{ dn.dnskey|length }} record(s)</td></tr>
     <tr><td>DS (at parent)</td><td>{{ dn.ds|length }} record(s)</td></tr>
+    <tr><td>Key-tag match DS↔DNSKEY</td><td>{{ dn.key_tag_match if dn.key_tag_match is not none else '—' }}</td></tr>
     <tr><td>RRSIG on A</td><td>{{ 'yes' if dn.rrsig_present else 'no' }}</td></tr>
     <tr><td>NSEC / NSEC3</td><td>{{ 'NSEC' if dn.nsec else '' }}{{ 'NSEC3' if dn.nsec3 else '' }}{{ '—' if not (dn.nsec or dn.nsec3) else '' }}</td></tr>
   </table>
@@ -178,14 +329,15 @@
   {% endif %}
   {% if dn.notes %}<p class="muted">{% for n in dn.notes %}{{ n }}<br>{% endfor %}</p>{% endif %}
 
-  <h2>7. Specialized DNS Records</h2>
+  <h2>8. Specialized DNS Records</h2>
   {% set sp = results.specialized %}
   <table>
-    <tr><th>Type</th><th>Result</th></tr>
+    <tr><th>Type</th><th>Status</th><th>Result</th></tr>
     {% for rtype, recs in sp.records.items() %}
     <tr>
       <td><code>{{ rtype }}</code></td>
-      <td>{% if recs %}{% for r in recs %}<code>{{ r }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="muted">not present / unsupported</span>{% endif %}</td>
+      <td><span class="badge info">{{ sp.record_status[rtype].status }}</span></td>
+      <td>{% if recs %}{% for r in recs %}<code>{{ r }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</td>
     </tr>
     {% endfor %}
   </table>
@@ -199,7 +351,7 @@
   </table>
   {% endif %}
 
-  <h2>8. Covert Channel Indicators</h2>
+  <h2>9. DNS Threat Indicators</h2>
   {% if results.covert.indicators %}
     <ul>{% for i in results.covert.indicators %}<li>{{ i }}</li>{% endfor %}</ul>
   {% else %}
@@ -207,7 +359,7 @@
   {% endif %}
   <p class="muted">{{ results.covert.note }}</p>
 
-  <h2>9. Deceptive Domain Assessment</h2>
+  <h2>10. Domain Intelligence</h2>
   {% if results.deceptive.indicators %}
     <ul>{% for i in results.deceptive.indicators %}<li>{{ i }}</li>{% endfor %}</ul>
   {% else %}
@@ -215,7 +367,7 @@
   {% endif %}
   <p class="muted">{{ results.deceptive.note }}</p>
 
-  <h2>10. Recommended Remediation</h2>
+  <h2>11. Recommended Remediation</h2>
   {% if results.remediation %}
   <table>
     <tr><th>Priority</th><th>Action</th></tr>
@@ -230,7 +382,7 @@
     <p class="muted">No remediation actions were generated.</p>
   {% endif %}
 
-  <h2>11. Technical Appendix</h2>
+  <h2>12. Technical Appendix</h2>
   <details>
     <summary class="muted" style="cursor:pointer;">Raw module output (JSON)</summary>
     <pre>{{ results|tojson(indent=2) }}</pre>
@@ -241,5 +393,32 @@
     For authorized security assessments only.
   </footer>
 </div>
+
+<script>
+  (function () {
+    var search = document.getElementById('findingSearch');
+    var buttons = document.querySelectorAll('.filter-btn');
+    var activeSeverity = 'all';
+
+    function apply() {
+      var q = (search.value || '').toLowerCase().trim();
+      document.querySelectorAll('.finding').forEach(function (el) {
+        var sevOk = activeSeverity === 'all' || el.dataset.severity === activeSeverity;
+        var textOk = !q || el.dataset.text.indexOf(q) !== -1;
+        el.style.display = (sevOk && textOk) ? '' : 'none';
+      });
+    }
+
+    if (search) search.addEventListener('input', apply);
+    buttons.forEach(function (b) {
+      b.addEventListener('click', function () {
+        buttons.forEach(function (x) { x.classList.remove('active'); });
+        b.classList.add('active');
+        activeSeverity = b.dataset.sev;
+        apply();
+      });
+    });
+  })();
+</script>
 </body>
 </html>
