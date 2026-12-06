@@ -62,3 +62,68 @@ CONFIDENCE_WEIGHT = {
 # ---------- SPF ----------
 SPF_MAX_LOOKUPS = 10
 SPF_MAX_RECURSION = 10
+SPF_LOOKUP_LIMIT = SPF_MAX_LOOKUPS
+
+# ---------- CNAME ----------
+CNAME_MAX_DEPTH = 10
+
+# ---------- Redirect / HTTP (used by modules/redirect_checks.py) ----------
+MAX_REDIRECTS = 10
+REDIRECT_CONNECT_TIMEOUT = 5.0
+REDIRECT_READ_TIMEOUT = 8.0
+REDIRECT_MAX_BODY_BYTES = 64 * 1024          # read at most 64 KiB per hop
+REDIRECT_MAX_HOPS = MAX_REDIRECTS
+HTTP_USER_AGENT = "DNSAuditToolkit/2.0 (authorized-scan)"
+
+# ---------- Phase 2: record enumeration ----------
+ENUM_CORE_RECORDS = [
+    "A", "AAAA", "CNAME", "MX", "NS", "SOA", "TXT", "CAA", "DNAME",
+]
+ENUM_SERVICE_RECORDS = [
+    "SRV", "NAPTR", "SVCB", "HTTPS", "URI",
+]
+ENUM_DNSSEC_RECORDS = [
+    "DNSKEY", "DS", "RRSIG", "NSEC", "NSEC3", "NSEC3PARAM",
+    "CDS", "CDNSKEY", "CSYNC",
+]
+ENUM_AUTH_RECORDS = [
+    "SSHFP", "TLSA", "CERT", "OPENPGPKEY", "SMIMEA",
+]
+ENUM_MISC_RECORDS = [
+    "HINFO", "LOC", "RP", "AFSDB", "KX", "IPSECKEY", "HIP",
+    "EUI48", "EUI64", "ZONEMD",
+]
+ENUM_ALL_RECORDS = (
+    ENUM_CORE_RECORDS + ENUM_SERVICE_RECORDS + ENUM_DNSSEC_RECORDS
+    + ENUM_AUTH_RECORDS + ENUM_MISC_RECORDS
+)
+ENUM_MAX_RTYPE_QUERIES = 60
+
+# ---------- Phase 3: Subdomain Enumeration ----------
+SUBDOMAIN_WORDLIST_PATH = None          # Path to wordlist file (None = use default short list)
+SUBDOMAIN_MAX_QUERIES = 500
+SUBDOMAIN_WORKERS = 16
+SUBDOMAIN_WILDCARD_PROBES = 3
+
+DEFAULT_SUBDOMAIN_WORDLIST = [
+    "www", "mail", "remote", "blog", "webmail", "server", "ns1", "ns2",
+    "smtp", "secure", "vpn", "api", "dev", "staging", "portal", "admin",
+    "test", "support", "shop", "cdn", "app", "m", "docs", "status"
+]
+
+# ---------- Phase 3: Zone Transfers (AXFR) ----------
+AXFR_MAX_RECORDS = 5000
+AXFR_MAX_BYTES = 10 * 1024 * 1024
+AXFR_TIMEOUT = 15.0
+
+# ---------- Phase v2.1: Active check toggles ----------
+ENABLE_SUBDOMAINS_BY_DEFAULT = False
+ENABLE_AXFR_BY_DEFAULT = False
+
+# ---------- Phase 6: Historical Scan Comparison ----------
+# Directory where JSON scan results are stored for diffing
+HISTORY_DIR = os.path.join(BASE_DIR, ".dns-audit-history")
+
+# ---------- Phase 7: Advanced Reporting ----------
+# Available: "html", "json", "csv", "pdf"
+DEFAULT_REPORT_FORMATS = ["html", "json", "csv", "pdf"]

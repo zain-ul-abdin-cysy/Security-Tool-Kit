@@ -5,7 +5,7 @@ import secrets
 
 from config import (
     HIGH_ENTROPY_THRESHOLD, LONG_LABEL_THRESHOLD, MAX_TXT_SIZE,
-    TXT_ENTROPY_THRESHOLD,
+    TXT_ENTROPY_THRESHOLD, SUBDOMAIN_WILDCARD_PROBES,
 )
 from utils.helpers import (
     make_resolver, query_ex, shannon_entropy, extract_txt_strings,
@@ -50,7 +50,9 @@ def assess(domain: str, resolver=None) -> dict:
                 )
             enc = _looks_encoded(joined)
             if enc:
-                indicators.append(f"TXT looks {enc} — verify it is a legitimate DKIM/SPF record.")
+                indicators.append(
+                    f"TXT looks {enc} — verify it is a legitimate DKIM/SPF record."
+                )
 
     # 2. Long / high-entropy labels in NS / MX / CNAME
     for rtype in ("NS", "MX", "CNAME"):
@@ -69,19 +71,22 @@ def assess(domain: str, resolver=None) -> dict:
                         f"{rtype} label high entropy ({label[:40]}…) — inspect."
                     )
 
-    # 3. Wildcard probe — distinguish NXDOMAIN from NODATA
+    # 3. Wildcard probe — multi-probe, majority vote
     wildcard = None
-    probe = f"nx-{secrets.token_hex(6)}.{domain}"
-    wres = query_ex(probe, "A", resolver)
-    if wres.status == "ok":
+    positive = 0
+    for _ in range(SUBDOMAIN_WILDCARD_PROBES):
+        probe = f"nx-{secrets.token_hex(6)}.{domain}"
+        wres = query_ex(probe, "A", resolver)
+        if wres.status == "ok":
+            positive += 1
+    if positive >= max(1, SUBDOMAIN_WILDCARD_PROBES - 1):
         wildcard = True
         indicators.append(
             "Wildcard DNS answers arbitrary subdomains — common in CDNs, "
             "but also used by tunnels; verify intent."
         )
-    elif wres.status == "nxdomain":
+    elif positive == 0:
         wildcard = False
-    # "empty" or "timeout" -> unknown; do not claim either way.
 
     # 4. Subdomain depth on NS hostnames
     ns_q = query_ex(domain, "NS", resolver)
@@ -90,7 +95,8 @@ def assess(domain: str, resolver=None) -> dict:
             depth = rec.rstrip(".").count(".") + 1
             if depth > 5:
                 indicators.append(
-                    f"NS hostname with unusual depth ({depth} labels): {rec.rstrip('.')}"
+                    f"NS hostname with unusual depth ({depth} labels): "
+                    f"{rec.rstrip('.')}"
                 )
 
     return {

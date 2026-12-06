@@ -35,23 +35,86 @@ def _parse_spf_tokens(record: str) -> list[dict]:
     return tokens
 
 
-def _spf_lookups(tokens: list[dict]) -> int:
-    count = 0
+class _SpfContext:
+    __slots__ = ("resolver", "budget", "seen_domains", "void_count",
+                 "syntax_errors", "dns_errors", "depth_exceeded", "limit_hit")
+
+    def __init__(self, resolver):
+        self.resolver = resolver
+        self.budget = 0
+        self.seen_domains: set[str] = set()
+        self.void_count = 0
+        self.syntax_errors: list[str] = []
+        self.dns_errors: list[str] = []
+        self.depth_exceeded = False
+        self.limit_hit = False
+
+
+def _count_term(term: dict, ctx: "_SpfContext", stack: tuple = ()) -> None:
+    """Account for a single term's DNS cost, recursing into include/redirect."""
+    mech = term["mechanism"]
+    arg = term["argument"]
+
+    if mech in ("ip4", "ip6", "all"):
+        return
+    if mech in ("a", "mx", "ptr", "exists"):
+        ctx.budget += 1
+        if ctx.budget > SPF_MAX_LOOKUPS:
+            ctx.limit_hit = True
+        return
+    if mech in ("include", "redirect"):
+        if not arg:
+            ctx.syntax_errors.append(f"{mech} without argument")
+            return
+        ctx.budget += 1
+        if ctx.budget > SPF_MAX_LOOKUPS:
+            ctx.limit_hit = True
+            return
+        _recurse(arg, ctx, 1, stack)
+
+
+def _recurse(domain: str, ctx: "_SpfContext", depth: int, stack: tuple = ()) -> None:
+    dkey = domain.lower().rstrip(".")
+    
+    # FIX B4: Only flag as loop if the domain is in the current recursion stack
+    if dkey in stack:
+        ctx.syntax_errors.append(f"Include loop detected at {dkey}")
+        return
+        
+    if dkey in ctx.seen_domains:
+        # Already expanded elsewhere, don't re-expand
+        return
+        
+    ctx.seen_domains.add(dkey)
+
+    if depth > SPF_MAX_RECURSION:
+        ctx.depth_exceeded = True
+        return
+
+    res = query_ex(dkey, "TXT", ctx.resolver)
+    if res.status in ("servfail", "refused", "timeout", "error", "budget"):
+        ctx.dns_errors.append(f"{dkey}: {res.status}")
+        return
+
+    txts = extract_txt_strings(res.records) if res.ok else []
+    spf_records = [t for t in txts if t.lower().startswith("v=spf1")]
+    if not spf_records:
+        ctx.void_count += 1
+        return
+    if len(spf_records) > 1:
+        ctx.syntax_errors.append(f"Multiple SPF records at {dkey}")
+
+    tokens = _parse_spf_tokens(spf_records[0])
+    new_stack = stack + (dkey,)
     for t in tokens:
-        m = t["mechanism"]
-        if m in ("include", "exists", "redirect"):
-            count += 1
-        elif m in ("a", "mx", "ptr"):
-            count += 1
-        elif m in ("ip4", "ip6", "all"):
-            continue
-    return count
+        _count_term(t, ctx, new_stack)
 
 
 def check_spf(domain: str, resolver=None) -> dict:
     resolver = resolver or make_resolver()
     txts = extract_txt_strings(query_ex(domain, "TXT", resolver).records)
     spf_records = [t for t in txts if t.lower().startswith("v=spf1")]
+
     out = {
         "present": bool(spf_records),
         "raw": spf_records[0] if spf_records else None,
@@ -62,6 +125,8 @@ def check_spf(domain: str, resolver=None) -> dict:
         "syntax_issues": [],
         "void_lookups": 0,
         "recursive_depth_exceeded": False,
+        "dns_errors": [],
+        "lookup_limit_exceeded": False,
     }
     if not spf_records:
         out["strength"] = "Missing"
@@ -69,7 +134,6 @@ def check_spf(domain: str, resolver=None) -> dict:
 
     record = spf_records[0]
     tokens = _parse_spf_tokens(record)
-    out["lookup_count"] = _spf_lookups(tokens)
 
     all_tokens = [t for t in tokens if t["mechanism"] == "all"]
     if all_tokens:
@@ -81,56 +145,20 @@ def check_spf(domain: str, resolver=None) -> dict:
             "~": "Soft-fail (~all) — spoofable",
             "-": "Strong — hard-fail (-all)",
         }.get(q, "Unknown")
+    else:
+        out["syntax_issues"].append("No 'all' mechanism — default qualifier applies.")
 
-    if out["lookup_count"] > SPF_MAX_LOOKUPS:
-        out["syntax_issues"].append(
-            f"DNS lookup count {out['lookup_count']} exceeds SPF limit of "
-            f"{SPF_MAX_LOOKUPS} — receivers may PermError."
-        )
-
-    # Recursive include + void lookups (bounded)
-    void, depth_exceeded = _spf_recursion_audit(
-        domain, tokens, resolver, depth=0, budget={"lookups": 0},
-    )
-    out["void_lookups"] = void
-    out["recursive_depth_exceeded"] = depth_exceeded
-
-    return out
-
-
-def _spf_recursion_audit(domain, tokens, resolver, depth, budget):
-    void = 0
-    if depth > SPF_MAX_RECURSION:
-        return 0, True
+    ctx = _SpfContext(resolver)
     for t in tokens:
-        if t["mechanism"] == "include" and t["argument"]:
-            budget["lookups"] += 1
-            inc = t["argument"]
-            res = query_ex(inc, "TXT", resolver)
-            if res.status == "empty" or (res.ok and not any(
-                s.lower().startswith("v=spf1") for s in extract_txt_strings(res.records)
-            )):
-                void += 1
-                continue
-            sub = next(
-                (s for s in extract_txt_strings(res.records)
-                 if s.lower().startswith("v=spf1")), None
-            )
-            if sub:
-                sub_tokens = _parse_spf_tokens(sub)
-                sub_void, sub_exceeded = _spf_recursion_audit(
-                    inc, sub_tokens, resolver, depth + 1, budget,
-                )
-                void += sub_void
-                if sub_exceeded:
-                    return void, True
-        elif t["mechanism"] == "redirect" and t["argument"] and depth == 0:
-            # redirect= acts like a terminal include
-            budget["lookups"] += 1
-            res = query_ex(t["argument"], "TXT", resolver)
-            if res.status == "empty":
-                void += 1
-    return void, False
+        _count_term(t, ctx, ())
+
+    out["lookup_count"] = ctx.budget
+    out["void_lookups"] = ctx.void_count
+    out["recursive_depth_exceeded"] = ctx.depth_exceeded
+    out["lookup_limit_exceeded"] = ctx.limit_hit or (ctx.budget > SPF_MAX_LOOKUPS)
+    out["syntax_issues"].extend(ctx.syntax_errors)
+    out["dns_errors"].extend(ctx.dns_errors)
+    return out
 
 
 # ---------------- DMARC ----------------

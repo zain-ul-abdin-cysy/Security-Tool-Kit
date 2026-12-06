@@ -171,7 +171,7 @@ def query_ex(
     start = time.time()
     result = _do_query(host, rtype, resolver, want_dnssec)
     result.elapsed_ms = round((time.time() - start) * 1000.0, 1)
-    if use_cache:
+    if use_cache and result.status in ("ok", "empty", "nxdomain"):
         _CACHE.put(key, result)
     return result
 

@@ -171,7 +171,29 @@ footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--border);color
       {% else %}<span class="muted">none</span>{% endif %}
     </td></tr>
   </table>
-
+   <h2>3. Historical Changes</h2>
+  {% set hist = results.get('history_diff', {}) %}
+  {% if hist.get('status') == 'no_previous_scan' %}
+    <p class="muted">No previous scan found. This scan establishes the baseline.</p>
+  {% elif not hist.get('changes') %}
+    <p class="muted">No changes detected since the last scan ({{ hist.get('old_timestamp') }}).</p>
+  {% else %}
+    <p class="muted">Comparing against scan from: {{ hist.get('old_timestamp') }}</p>
+    <table>
+      <tr><th>Change Type</th><th>Severity</th><th>Details</th></tr>
+      {% for change in hist.get('changes') %}
+      <tr>
+        <td><strong>{{ change.type }}</strong></td>
+        <td>
+          <span class="badge {% if change.severity == 'High' %}high{% elif change.severity == 'Medium' %}med{% else %}info{% endif %}">
+            {{ change.severity }}
+          </span>
+        </td>
+        <td><code class="wrap">{{ change.details | tojson }}</code></td>
+      </tr>
+      {% endfor %}
+    </table>
+  {% endif %}
   <h2>3. Risk Distribution</h2>
   {% set total = score.counts.values()|sum %}
   {% if total > 0 %}
@@ -180,7 +202,7 @@ footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--border);color
       {% if score.counts.get(s) %}
         {% set seg_class = 'crit' if s == 'Critical' else 'high' if s == 'High' else 'med' if s == 'Medium' else 'low' if s == 'Low' else 'info' %}
         <div class="seg {{ seg_class }}"
-            style="flex: 0 {{ score.counts[s] }};"
+            style="flex: 0 var(--seg-weight); --seg-weight: {{ score.counts[s] }};"
             title="{{ s }}: {{ score.counts[s] }}"></div>
       {% endif %}
     {% endfor %}
@@ -240,11 +262,26 @@ footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--border);color
     <table>
       <tr><th>Type</th><th>Status</th><th>TTL</th><th>Records</th></tr>
       {% for rtype, st in results.dns_core.statuses.items() %}
+      {% set _values = st.get('values', []) %}
+      {% set _status = st.get('status', 'unknown') %}
+      {% set _ttl    = st.get('ttl') %}
       <tr>
         <td><code>{{ rtype }}</code></td>
-        <td>{% if st.status == 'ok' %}<span class="badge ok">ok</span>{% elif st.status == 'empty' %}<span class="badge info">empty</span>{% else %}<span class="badge high">{{ st.status }}</span>{% endif %}</td>
-        <td>{{ st.ttl if st.ttl is not none else '—' }}</td>
-        <td>{% if st['values'] %}{% for r in st['values'] %}<code>{{ r }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</td>
+        <td>
+          {% if _status == 'ok' %}<span class="badge ok">ok</span>
+          {% elif _status == 'empty' %}<span class="badge info">empty</span>
+          {% elif _status == 'skipped' %}<span class="badge info">skipped</span>
+          {% elif _status == 'nxdomain' %}<span class="badge info">nxdomain</span>
+          {% else %}<span class="badge high">{{ _status }}</span>{% endif %}
+        </td>
+        <td>{{ _ttl if _ttl is not none else '—' }}</td>
+        <td>
+          {% if _values %}
+            {% for r in _values %}<code>{{ r }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}
+          {% else %}
+            <span class="muted">none</span>
+          {% endif %}
+        </td>
       </tr>
       {% endfor %}
     </table>
@@ -334,22 +371,20 @@ footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--border);color
   <table>
     <tr><th>Type</th><th>Status</th><th>Result</th></tr>
     {% for rtype, recs in sp.records.items() %}
+    {% set _rs = sp.record_status.get(rtype, {}) %}
     <tr>
       <td><code>{{ rtype }}</code></td>
-      <td><span class="badge info">{{ sp.record_status[rtype].status }}</span></td>
-      <td>{% if recs %}{% for r in recs %}<code>{{ r }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="muted">none</span>{% endif %}</td>
+      <td><span class="badge info">{{ _rs.get('status', 'unknown') }}</span></td>
+      <td>
+        {% if recs %}
+          {% for r in recs %}<code>{{ r }}</code>{% if not loop.last %}<br>{% endif %}{% endfor %}
+        {% else %}
+          <span class="muted">none</span>
+        {% endif %}
+      </td>
     </tr>
     {% endfor %}
   </table>
-  {% if sp.srv_services %}
-  <h3>SRV Services Found</h3>
-  <table>
-    <tr><th>Service</th><th>Records</th></tr>
-    {% for svc, recs in sp.srv_services.items() %}
-    <tr><td><code>{{ svc }}</code></td><td>{% for r in recs %}<code>{{ r }}</code><br>{% endfor %}</td></tr>
-    {% endfor %}
-  </table>
-  {% endif %}
 
   <h2>9. DNS Threat Indicators</h2>
   {% if results.covert.indicators %}

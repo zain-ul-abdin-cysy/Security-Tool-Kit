@@ -18,6 +18,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from config import (
     REPORTS_DIR, TEMPLATES_DIR, MAX_PARALLEL_WORKERS, DKIM_SELECTORS,
     SEVERITY_ORDER, DEFAULT_RESOLVERS,
+    DEFAULT_REPORT_FORMATS,
 )
 from utils.logger import get_logger
 from utils.validators import normalize_target, ValidationError
@@ -27,13 +28,15 @@ from utils import helpers as dns_helpers
 from modules import (
     dns_records, email_security, dnssec, specialized_dns,
     covert_channel, deceptive_domains, risk_scoring,
+    subdomain_enum, zone_transfer, infrastructure, history,
+    report_csv, report_pdf,
 )
 
 log = get_logger("main")
 
 BANNER = r"""
 ┌──────────────────────────────────────────────────────────────────┐
-│  DNS Audit Toolkit v2.0                                          │
+│  DNS Audit Toolkit v2.2                                          │
 │  DNS-only security assessment — authorized targets only.         │
 └──────────────────────────────────────────────────────────────────┘
 """
@@ -48,7 +51,6 @@ def progress(msg):
 
 
 def _json_safe(obj):
-    """Coerce dnspython and non-JSON types to JSON-serializable values."""
     if isinstance(obj, dict):
         return {str(k): _json_safe(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
@@ -57,12 +59,14 @@ def _json_safe(obj):
         return obj
     try:
         return str(obj)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return repr(obj)
 
 
 def run_scan(domain: str, resolvers: list[str] | None = None,
-             compare_to: list[str] | None = None) -> dict:
+             compare_to: list[str] | None = None,
+             run_subdomains: bool = False,
+             run_axfr: bool = False) -> dict:
     reset_dns_budget()
     dns_helpers.clear_dns_cache()
 
@@ -73,16 +77,17 @@ def run_scan(domain: str, resolvers: list[str] | None = None,
             "target": domain,
             "scan_id": str(uuid.uuid4()),
             "started_at": now_iso(),
-            "tool_version": "2.0",
+            "tool_version": "2.2",
             "resolvers": list(shared_resolver.nameservers),
         }
     }
 
-    progress("Domain validation")
     progress("Common DNS enumeration")
     progress("Email authentication analysis")
     progress("DNSSEC assessment")
     progress("Specialized DNS enumeration")
+    progress("DNS anomaly detection")
+    progress("Domain intelligence")
 
     tasks = {
         "dns_core":   lambda: dns_records.enumerate_core(domain, shared_resolver),
@@ -90,7 +95,18 @@ def run_scan(domain: str, resolvers: list[str] | None = None,
         "dnssec":     lambda: dnssec.assess(domain, shared_resolver),
         "specialized": lambda: specialized_dns.assess(domain, shared_resolver),
         "dangling_cname": lambda: dns_records.detect_dangling_cname(domain, shared_resolver),
+        "covert":     lambda: covert_channel.assess(domain, shared_resolver),
+        "deceptive":  lambda: deceptive_domains.assess(domain, compare_to),
+        "infrastructure": lambda: infrastructure.assess(domain, resolver=shared_resolver),
     }
+
+    if run_subdomains:
+        progress("Subdomain enumeration")
+        tasks["subdomains"] = lambda: subdomain_enum.enumerate_subdomains(domain, resolver=shared_resolver)
+    
+    if run_axfr:
+        progress("Zone transfer (AXFR) testing")
+        tasks["zone_transfer"] = lambda: zone_transfer.test_axfr(domain, resolver=shared_resolver)
 
     with ThreadPoolExecutor(max_workers=MAX_PARALLEL_WORKERS) as pool:
         futures = {pool.submit(fn): name for name, fn in tasks.items()}
@@ -98,23 +114,9 @@ def run_scan(domain: str, resolvers: list[str] | None = None,
             name = futures[fut]
             try:
                 results[name] = fut.result()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 log.exception("module %s failed", name)
                 results[name] = {"error": str(exc)}
-
-    progress("DNS anomaly detection")
-    try:
-        results["covert"] = covert_channel.assess(domain, shared_resolver)
-    except Exception as exc:  # noqa: BLE001
-        log.exception("covert failed")
-        results["covert"] = {"indicators": [], "error": str(exc)}
-
-    progress("Domain intelligence")
-    try:
-        results["deceptive"] = deceptive_domains.assess(domain, compare_to)
-    except Exception as exc:  # noqa: BLE001
-        log.exception("deceptive failed")
-        results["deceptive"] = {"indicators": [], "error": str(exc)}
 
     progress("Risk analysis")
     findings = risk_scoring.build_findings(results)
@@ -122,7 +124,11 @@ def run_scan(domain: str, resolvers: list[str] | None = None,
     results["scoring"] = risk_scoring.score(findings)
     results["remediation"] = risk_scoring.remediation_list(findings)
 
-    # Coverage stats
+    progress("Historical comparison")
+    old_results = history.load_history(domain)
+    results["history_diff"] = history.diff_scans(old_results, results)
+    history.save_history(domain, results)
+
     results["coverage"] = {
         "dns_queries_used": dns_queries_used(),
         "modules_completed": [k for k in tasks if k in results and "error" not in results[k]],
@@ -186,24 +192,26 @@ def render_json_report(results: dict, output_dir: str) -> str:
     return filepath
 
 
-def print_summary(results: dict, html_path: str, json_path: str):
+def print_summary(results: dict, generated_reports: dict):
     s = results["scoring"]
     print("\nScan completed successfully!\n")
     print(f"Target: {results['meta']['target']}")
-    print(f"Resolvers: {results['meta'].get('resolvers')}")
     print(f"Security Score: {s['score']}/100 (Grade {s['grade']})")
     print(f"Findings: {len(results['findings'])}")
-    for sev in SEVERITY_ORDER:
-        if s["counts"].get(sev):
-            print(f"  - {sev}: {s['counts'][sev]}")
-    cov = results.get("coverage", {})
-    print(f"DNS queries used: {cov.get('dns_queries_used')}")
-    if cov.get("checks_skipped"):
-        print("Skipped / indeterminate:")
-        for sk in cov["checks_skipped"]:
-            print(f"  - {sk}")
-    print(f"HTML report: {html_path}")
-    print(f"JSON report: {json_path}\n")
+    
+    hist = results.get("history_diff", {})
+    if hist.get("status") == "no_previous_scan":
+        print("Historical Comparison: No previous scan found.")
+    elif hist.get("changes"):
+        print("Historical Comparison: Changes detected!")
+        for change in hist["changes"]:
+            print(f"  - {change['type']} (Severity: {change['severity']})")
+    else:
+        print("Historical Comparison: No changes detected.")
+
+    print("\nGenerated Reports:")
+    for fmt, path in generated_reports.items():
+        print(f"  [{fmt.upper()}] {path}")
 
 
 def interactive_mode() -> str:
@@ -223,20 +231,34 @@ def _parse_csv(value: str | None) -> list[str] | None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="DNS Audit Toolkit v2.0")
+    parser = argparse.ArgumentParser(
+        description="DNS Audit Toolkit v2.2 — DNS-only security assessment",
+    )
     parser.add_argument("--target", "-t", help="Domain to audit")
-    parser.add_argument("--resolver", "-r",
-                        help="Comma-separated resolver IPs (default: system)")
+    parser.add_argument("--resolver", "-r", help="Comma-separated resolver IPs")
     parser.add_argument("--output", "-o", default=REPORTS_DIR,
                         help="Output directory for reports")
+    parser.add_argument("--format", "-f", default=",".join(DEFAULT_REPORT_FORMATS),
+                        help="Comma-separated output formats: html, json, csv, pdf")
     parser.add_argument("--compare", help="Comma-separated known-good domains")
+    parser.add_argument("--subdomains", action="store_true", dest="subdomains",
+                        help="Enable subdomain enumeration (sends many queries)")
+    parser.add_argument("--no-subdomains", action="store_false", dest="subdomains",
+                        help="Explicitly disable subdomain enumeration (default)")
+    parser.add_argument("--axfr", action="store_true", dest="axfr",
+                        help="Enable Zone Transfer (AXFR) testing")
+    parser.add_argument("--no-axfr", action="store_false", dest="axfr",
+                        help="Explicitly disable AXFR testing (default)")
     parser.add_argument("--quiet", "-q", action="store_true",
                         help="Suppress progress output")
+
+    # Set safe defaults
+    parser.set_defaults(subdomains=False, axfr=False)
     args = parser.parse_args()
 
     global progress
     if args.quiet:
-        progress = lambda msg: None  # noqa: E731
+        progress = lambda msg: None
 
     raw = args.target if args.target else interactive_mode()
 
@@ -248,28 +270,48 @@ def main():
 
     resolvers = _parse_csv(args.resolver)
     compare_to = _parse_csv(args.compare)
+    formats = [f.strip().lower() for f in args.format.split(",") if f.strip()]
 
     print()
     progress(f"Target: {domain}")
+    progress(f"Subdomains: {'enabled' if args.subdomains else 'disabled'}")
+    progress(f"AXFR: {'enabled' if args.axfr else 'disabled'}")
+
     start = time.time()
     try:
-        results = run_scan(domain, resolvers=resolvers, compare_to=compare_to)
+        results = run_scan(
+            domain, 
+            resolvers=resolvers, 
+            compare_to=compare_to,
+            run_subdomains=args.subdomains,
+            run_axfr=args.axfr
+        )
     except KeyboardInterrupt:
         print("\n[!] Interrupted by user.", file=sys.stderr)
         sys.exit(130)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         log.exception("scan failed")
         print(f"[!] Scan failed: {exc}", file=sys.stderr)
         sys.exit(2)
 
     results["meta"]["elapsed_seconds"] = round(time.time() - start, 2)
 
-    progress("HTML report generation")
-    html_path = render_html_report(results, args.output)
-    progress("JSON report generation")
-    json_path = render_json_report(results, args.output)
+    generated = {}
+    if "html" in formats:
+        progress("HTML report generation")
+        generated["html"] = render_html_report(results, args.output)
+    if "json" in formats:
+        progress("JSON report generation")
+        generated["json"] = render_json_report(results, args.output)
+    if "csv" in formats:
+        progress("CSV report generation")
+        paths = report_csv.generate_csv_reports(results, args.output)
+        generated["csv"] = ", ".join(paths)
+    if "pdf" in formats:
+        progress("PDF report generation")
+        generated["pdf"] = report_pdf.generate_pdf_report(results, args.output)
 
-    print_summary(results, html_path, json_path)
+    print_summary(results, generated)
 
 
 if __name__ == "__main__":

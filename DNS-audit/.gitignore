@@ -1,10 +1,40 @@
-﻿__pycache__/
-*.py[cod]
+﻿# Virtual Environments
 .venv/
 venv/
-reports/*.html
+env/
+ENV/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE & OS
 .vscode/
 .idea/
-*.log
 .DS_Store
 Thumbs.db
+
+# Generated reports & local scan history (do NOT check these in)
+reports/
+.dns-audit-history/
+*.json
+*.csv
+*.pdf
+# ...except allow the files we deliberately want to ship:
+!package.json
+!requirements.json
+
+# -------- Explicit inclusions (do not ignore tests/config) --------
+!test/
+!test/**
+!tests/
+!tests/**
+!pytest.ini
+!requirements.txt
+!requirements-dev.txt
+!README.md
+!templates/*.html
